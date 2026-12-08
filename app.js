@@ -3,7 +3,7 @@
 const $=s=>document.querySelector(s);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-const APP_VERSION='1.0.8';
+const APP_VERSION='1.0.9';
 
 /* ================= local storage (IndexedDB) ================= */
 const IDB={db:null,
@@ -81,6 +81,12 @@ async function pullBlobs(){/* keep every attachment on the phone for offline use
   for(const id of Object.keys(S.remoteBlobs)){if(!S.remoteBlobs[id])continue;const have=await IDB.get('blobs',id);if(have&&have.sha===S.remoteBlobs[id])continue;
     try{const b=await gh(`${R()}/git/blobs/${S.remoteBlobs[id]}`);const bytes=b64dec(b.json.content);const meta=attMeta(id);await IDB.set('blobs',id,{buf:bytes.buffer,type:meta.type||'application/octet-stream',name:meta.name||id,sha:S.remoteBlobs[id]})}catch(e){}}}
 function attMeta(id){for(const it of S.items.values())for(const a of it.attachments||[])if(a.id===id)return a;for(const t of S.trips.values())if(t.photo===id)return{type:t.photoType||'image/jpeg',name:'cover'};return{}}
+/* Cover photos: shrink phone photos (often 4000px, 3-4 MB) to 1600px JPEG so they load fast, sync quickly and decode cleanly. */
+async function shrinkPhoto(f){try{if(!/^image\/(jpeg|png|webp|heic|heif)/i.test(f.type||'')&&!/\.(jpe?g|png|webp|heic)$/i.test(f.name||''))return f;
+  const bmp=await createImageBitmap(f);const k=Math.min(1,1600/Math.max(bmp.width,bmp.height));
+  if(k===1&&f.size<700*1024){bmp.close&&bmp.close();return f}
+  const c=document.createElement('canvas');c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);bmp.close&&bmp.close();
+  const b=await new Promise(r=>c.toBlob(r,'image/jpeg',0.85));if(!b)return f;return new File([b],(f.name||'cover').replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'})}catch(e){return f}}
 async function addBlob(file){const id=uid('f');const buf=await file.arrayBuffer();await IDB.set('blobs',id,{buf,type:file.type||'application/octet-stream',name:file.name||id});S.upQueue[id]=true;persist();return id}
 async function blobURL(id){if(S.urls[id])return S.urls[id];const rec=await IDB.get('blobs',id);if(!rec)return null;const u=URL.createObjectURL(new Blob([rec.buf],{type:rec.type}));S.urls[id]=u;return u}
 async function hydrate(root=document){for(const img of root.querySelectorAll('img[data-att]')){const u=await blobURL(img.dataset.att);if(u)img.src=u;else img.style.visibility='hidden'}
@@ -327,7 +333,7 @@ function tripForm(tr){const isNew=!tr;tr=tr?clean(tr):{id:uid('t'),people:clean(
   const redraw=()=>{const th=$('#sheet .cover .th');if(th){th.outerHTML=thumb(tr);hydrate($('#sheet'))}};
   $('#cFind').onclick=async()=>{const name=$('#tN').value.trim()||tr.name;if(!name)return toast('Type the trip name first');if(!navigator.onLine)return toast('Finding a photo needs internet');
     toast('Looking for a photo…',8000);try{const c=await findCover(name,tr.cover?(tr.cover.idx||0)+1:0);if(!c)return toast('No photo found. Try a different trip name, or use your own.');delete tr.photo;tr.cover=c;redraw();toast('Found one. Save the trip to keep it.')}catch(e){toast('Couldn’t reach Wikimedia: '+e.message)}};
-  $('#tPh').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>25*1024*1024)return toast('That photo is over 25 MB');try{tr.photo=await addBlob(f);tr.photoType=f.type;delete tr.cover;redraw();toast('Photo ready. Save the trip to keep it.')}catch(x){toast('Couldn’t use that photo: '+x.message)}};
+  $('#tPh').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>25*1024*1024)return toast('That photo is over 25 MB');try{const g=await shrinkPhoto(f);tr.photo=await addBlob(g);tr.photoType=g.type;delete tr.cover;redraw();toast('Photo ready. Save the trip to keep it.')}catch(x){toast('Couldn’t use that photo: '+x.message)}};
   const cd=$('#cDraw');if(cd)cd.onclick=()=>{delete tr.photo;delete tr.cover;redraw();cd.remove()};
   $('#frm').onsubmit=async e=>{e.preventDefault();tr.name=$('#tN').value.trim();tr.start=$('#tS').value;tr.end=$('#tE').value;if(tr.end<tr.start)return toast('The trip ends before it starts');
     const p2=$('#tP1').value.trim();tr.people=[{id:'a',name:$('#tP0').value.trim()||'Me'}].concat(p2&&!/^travell?er 2$/i.test(p2)?[{id:'b',name:p2}]:[]);tr.currency='CAD';
